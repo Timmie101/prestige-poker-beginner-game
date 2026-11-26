@@ -154,9 +154,9 @@
 <div class="actions" style="margin-top:10px"><button class="primary" disabled="" id="confirmNewTableMoves">Confirm selected moves</button><button class="primary" id="finishNewTableMoves" type="button">All table moves completed</button></div>
 </div>
 </section>
-<section class="panel" hidden="" style="display:none!important">
-<div class="section-title"><h2>7 · Eliminated players</h2><button class="ghost" id="toggleBusted">Show list</button></div>
-<div class="hidden" id="bustedList" style="margin-top:12px"></div>
+<section class="panel">
+<div class="section-title"><h2>4 · Eliminated players</h2><button class="ghost" id="toggleBusted">Hide list</button></div>
+<div id="bustedList" style="margin-top:12px"></div>
 </section>
 <div class="actions"><button id="exportCsv">Export player list (CSV)</button><button class="danger" id="reset">Reset game</button></div>
 <div class="footer">Single-device prototype · Your tournament data is saved locally in this browser.</div>
@@ -329,7 +329,7 @@ function render(allowBreakAlert=false){
    grid.appendChild(card);
  }
  
- refreshBeginnerRanks(grid);fitBeginnerNumbers();
+ renderBusted();refreshBeginnerRanks(grid);fitBeginnerNumbers();
  grid.querySelectorAll('[data-seat-plus],[data-seat-minus]').forEach(btn=>btn.addEventListener('click',()=>changeTableSeats(Number(btn.dataset.seatPlus||btn.dataset.seatMinus),btn.hasAttribute('data-seat-plus')?1:-1)));
  grid.querySelectorAll('[data-buyin-plus],[data-buyin-minus]').forEach(btn=>btn.addEventListener('click',()=>{const p=state.players.find(x=>x.active&&x.id===Number(btn.dataset.buyinPlus||btn.dataset.buyinMinus));if(!p)return;p.buyIns=Math.max(0,(p.buyIns||0)+(btn.hasAttribute('data-buyin-plus')?1:-1));render();}));
  grid.querySelectorAll('[data-cash-out]').forEach(input=>input.addEventListener('input',()=>{const p=state.players.find(x=>x.active&&x.id===Number(input.dataset.cashOut));if(!p)return;const raw=input.value, pos=input.selectionStart??raw.length;const digitsBefore=raw.slice(0,pos).replace(/\D/g,'').length;const value=raw.replace(/,/g,'');if(!/^\d{0,8}$/.test(value)){input.value=p.cashOut==null?'':Number(p.cashOut).toLocaleString('en-GB');return;}p.cashOut=value===''?null:Number(value);input.value=p.cashOut==null?'':p.cashOut.toLocaleString('en-GB');let caret=0,count=0;while(caret<input.value.length&&count<digitsBefore){if(/\d/.test(input.value[caret]))count++;caret++;}input.setSelectionRange(caret,caret);const total=grid.querySelector(`[data-total="${p.id}"]`);if(total){const n=beginnerTotal(p);total.textContent=n.toLocaleString('en-GB');total.style.color=n<0?'#ff5252':'#ffffff';}refreshBeginnerRanks(grid);fitBeginnerNumbers();save();}));
@@ -676,20 +676,21 @@ function confirmNewTableMoves(){if(!newTableProposal){msg('Please preview the se
 function cancelNewTableMoves(){newTableProposal=null;$('newTablePlayerList').dataset.target='';$('newTablePreview').innerHTML='';$('confirmNewTableMoves').disabled=true;msg('Current player selection cancelled. The new-table transfer session remains open until All table moves completed is pressed.');render();}
 function randomiseSingleTable(t){const ps=onTable(t);const seats=shuffle(Array.from({length:seatsAt(t)},(_,i)=>i+1));ps.forEach((p,i)=>p.seat=seats[i]);msg(`Seats randomised at Table ${t}.`);render();}
 function refreshRestoreSeats(id,preferredSeat){
- const tableEl=$(`restoreTable-${id}`),seatEl=$(`restoreSeat-${id}`);if(!tableEl||!seatEl)return;
- const table=Number(tableEl.value),current=String(preferredSeat??seatEl.value);
+ const seatEl=$(`restoreSeat-${id}`);if(!seatEl)return;
+ const table=tableIds()[0],current=String(preferredSeat??seatEl.value);
  seatEl.innerHTML='';
- for(let n=1;n<=seatsAt(table);n++)if(!occupied(table,n)){const opt=document.createElement('option');opt.value=String(n);opt.textContent=`Seat ${n}`;seatEl.appendChild(opt);}
+ for(let n=1;n<=seatsAt(table);n++)if(!occupied(table,n)){const opt=document.createElement('option');opt.value=String(n);opt.textContent=`Seat ${n}${state.players.find(p=>p.id===Number(id))?.seat===n?" (original)":""}`;seatEl.appendChild(opt);}
  const player=state.players.find(p=>p.id===Number(id)&&!p.active);
  if(player&&originalRestorePlan(player)?.table===table){const opt=document.createElement('option');opt.value='original';opt.textContent='Restore Original Seating';seatEl.appendChild(opt);}
  if([...seatEl.options].some(opt=>opt.value===current))seatEl.value=current;
+ else if([...seatEl.options].some(opt=>opt.value==="original"))seatEl.value="original";
  if(!seatEl.options.length){const opt=document.createElement('option');opt.value='';opt.textContent='No seats available';seatEl.appendChild(opt);}
 }
 function restorePlayer(id){
  const p=state.players.find(x=>x.id===Number(id)&&!x.active);if(!p)return;
  const selected=$(`restoreSeat-${id}`).value;
  if(selected==='original'){previewRestoreOriginal(id);return;}
- const table=Number($(`restoreTable-${id}`).value),seat=Number(selected);
+ const table=tableIds()[0],seat=Number(selected);
  if(!table||!seat||seat>seatsAt(table)||occupied(table,seat)){msg('That seat is no longer available. Please choose another empty seat.','error');refreshRestoreSeats(id);return;}
  p.active=true;p.table=table;p.seat=seat;delete p.bustedAt;
  state.history.push({action:'restore',name:p.name,table,seat});msg(`${p.name} restored to Table ${table}, Seat ${seat}.`);render();
@@ -738,7 +739,7 @@ function restorePlayer(id){
   state.history.push({action:'restore-original-seating',id:player.id,name:player.name,table:fresh.table,seat:player.seat,from:fresh.to,to:fresh.from,moves:fresh.moves,at:new Date().toISOString()});
   closeRestoreOriginalModal();msg(`${player.name} restored to Table ${fresh.table}, Seat ${player.seat}; original seating reinstated.`);render();
  }
-function renderBusted(){const list=$('bustedList'),bs=busted().sort((a,b)=>(Date.parse(b.bustedAt)||0)-(Date.parse(a.bustedAt)||0)||(Number(b.bustOrder)||0)-(Number(a.bustOrder)||0));if(!bs.length){list.innerHTML='<p class="small">No players have been eliminated yet.</p>';return;}list.innerHTML=bs.map(p=>`<div class="seat" style="margin-bottom:8px;flex-wrap:wrap"><span class="seat-name">${esc(p.name)} <span class="small">· previously T${p.table} S${p.seat}</span></span><div style="display:flex;gap:6px;min-width:230px;flex:1"><select aria-label="Restore ${esc(p.name)} to table" id="restoreTable-${p.id}">${tableIds().map(t=>`<option value="${t}">Table ${t}</option>`).join('')}</select><select aria-label="Restore ${esc(p.name)} to seat" id="restoreSeat-${p.id}"></select><button class="primary" data-restore="${p.id}">Restore</button></div></div>`).join('');bs.forEach(p=>{const tableEl=$(`restoreTable-${p.id}`);tableEl.value=String(tableIds().includes(p.table)?p.table:tableIds()[0]);refreshRestoreSeats(p.id,p.seat);tableEl.addEventListener('change',()=>refreshRestoreSeats(p.id));$(`restoreSeat-${p.id}`).addEventListener('change',()=>{});});list.querySelectorAll('[data-restore]').forEach(btn=>btn.addEventListener('click',()=>restorePlayer(btn.dataset.restore))); 
+function renderBusted(){const list=$('bustedList'),bs=busted().sort((a,b)=>(Date.parse(b.bustedAt)||0)-(Date.parse(a.bustedAt)||0)||(Number(b.bustOrder)||0)-(Number(a.bustOrder)||0));if(!bs.length){list.innerHTML='<p class="small">No players have been eliminated yet.</p>';return;}list.innerHTML=bs.map(p=>`<div class="seat" style="margin-bottom:8px;display:flex;flex-wrap:wrap;align-items:center"><span class="seat-name">${esc(p.name)} <span class="small">· original Seat ${p.seat}</span></span><div style="display:flex;gap:6px;min-width:230px;flex:1;align-items:center"><select aria-label="Restore ${esc(p.name)} to seat" id="restoreSeat-${p.id}"></select><button class="primary" data-restore="${p.id}">Restore</button></div></div>`).join('');bs.forEach(p=>{refreshRestoreSeats(p.id,p.seat);list.querySelector(`[data-restore="${p.id}"]`).disabled=!$(`restoreSeat-${p.id}`).value;});list.querySelectorAll('[data-restore]').forEach(btn=>btn.addEventListener('click',()=>restorePlayer(btn.dataset.restore))); 
 }
  $('restoreOriginalCancel').addEventListener('click',closeRestoreOriginalModal);
  $('restoreOriginalConfirm').addEventListener('click',confirmRestoreOriginal);
